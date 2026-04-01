@@ -1,0 +1,105 @@
+trigger:
+  branches:
+    include:
+      - main
+      - develop
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  PYTHON_VERSION: '3.11'
+
+stages:
+
+  - stage: Test
+    displayName: Unit Tests & Coverage
+    jobs:
+      - job: RunTests
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+            displayName: Set Python version
+
+          - script: pip install -r requirements.txt
+            displayName: Install dependencies
+
+          - script: |
+              pytest tests/ -v \
+                --tb=short \
+                --junitxml=test-results.xml \
+                --cov=migration \
+                --cov=validation \
+                --cov-report=xml:coverage.xml \
+                --cov-report=term-missing
+            displayName: Run pytest with coverage
+
+          - task: PublishTestResults@2
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: test-results.xml
+            displayName: Publish test results
+            condition: always()
+
+          - task: PublishCodeCoverageResults@1
+            inputs:
+              codeCoverageTool: Cobertura
+              summaryFileLocation: coverage.xml
+            displayName: Publish coverage
+            condition: always()
+
+  - stage: DbtValidation
+    displayName: dbt Model Validation Gate
+    dependsOn: Test
+    condition: succeeded()
+    jobs:
+      - job: DbtTest
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: |
+              echo "dbt test step — wire dbt cloud job or Databricks job here"
+              echo "Pattern: dbt test --select staging.* intermediate.* mart.*"
+              echo "Expected: all not_null, unique, relationships tests pass"
+            displayName: dbt test placeholder
+
+  - stage: MigrationValidation
+    displayName: Migration Row-Count Gate
+    dependsOn: DbtValidation
+    condition: succeeded()
+    jobs:
+      - job: ValidateCounts
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: $(PYTHON_VERSION)
+
+          - script: pip install -r requirements.txt
+            displayName: Install dependencies
+
+          - script: |
+              python -c "
+              from validation.migration_validator import reconcile_row_counts
+              # Smoke test: identical counts pass
+              r = reconcile_row_counts(1000, 1000, 'smoke_test')
+              assert r.passed, f'Smoke test FAILED: {r.message}'
+              print('Migration validation gate PASSED')
+              "
+            displayName: Migration validation smoke test
+
+  - stage: Deploy
+    displayName: Deploy to Databricks (main only)
+    dependsOn: MigrationValidation
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployDatabricks
+        environment: dev
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: echo "Deploy step — wire Databricks CLI job run + dbt cloud trigger here"
+                  displayName: Databricks deploy placeholder
